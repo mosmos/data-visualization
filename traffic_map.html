@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Traffic Highway Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body   { background: #0f0f1a; font-family: 'Segoe UI', sans-serif; color: #eee; }
+  #map   { width: 100vw; height: 100vh; }
+
+  /* ── bottom slider panel ── */
+  #panel {
+    position: absolute; bottom: 28px; left: 50%;
+    transform: translateX(-50%); z-index: 1000;
+    background: rgba(12,12,28,.92); border-radius: 14px;
+    padding: 14px 28px 16px; text-align: center;
+    box-shadow: 0 6px 28px rgba(0,0,0,.6); min-width: 360px;
+  }
+  #time-label {
+    font-size: 1.35em; font-weight: 700;
+    color: #f8c94a; letter-spacing: 2px; margin-bottom: 10px;
+  }
+  #slider {
+    -webkit-appearance: none; width: 100%; height: 6px;
+    border-radius: 3px; outline: none; cursor: pointer;
+    background: linear-gradient(to right,
+      #f8c94a 0%, #f8c94a calc(var(--pct)*1%), #444 calc(var(--pct)*1%), #444 100%);
+  }
+  #slider::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px;
+    border-radius: 50%; background: #f8c94a; cursor: pointer;
+    border: 2px solid #1a1a2e;
+  }
+  #slider::-moz-range-thumb {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #f8c94a; cursor: pointer; border: 2px solid #1a1a2e;
+  }
+  .tick-row {
+    display: flex; justify-content: space-between;
+    font-size: .68em; color: #888; margin-top: 5px; padding: 0 2px;
+  }
+
+  /* ── legend ── */
+  #legend {
+    position: absolute; top: 18px; right: 18px; z-index: 1000;
+    background: rgba(12,12,28,.92); border-radius: 12px;
+    padding: 14px 18px; box-shadow: 0 6px 28px rgba(0,0,0,.6);
+    min-width: 170px;
+  }
+  #legend h4 { font-size: .8em; color: #f8c94a; margin-bottom: 9px; text-transform: uppercase; letter-spacing: 1px; }
+  .legend-bar {
+    width: 100%; height: 13px; border-radius: 4px;
+    background: linear-gradient(to right,
+      #FFFFE5, #FEE391, #FEC44F, #FE9929, #EC7014, #CC4C02, #662506);
+    margin-bottom: 4px;
+  }
+  .legend-labels { display: flex; justify-content: space-between; font-size: .7em; color: #aaa; }
+
+  /* ── hover tooltip ── */
+  #tip {
+    position: absolute; top: 18px; left: 18px; z-index: 1000;
+    background: rgba(12,12,28,.92); border-radius: 10px;
+    padding: 11px 16px; font-size: .85em; display: none;
+    box-shadow: 0 6px 28px rgba(0,0,0,.5); pointer-events: none;
+    border-left: 3px solid #f8c94a;
+  }
+  #tip b { color: #f8c94a; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div id="time-label">&#128340; 08:00</div>
+  <input type="range" id="slider" min="1" max="23" value="8"
+         style="--pct: 30.4">
+  <div class="tick-row">
+    <span>01h</span><span>06h</span><span>12h</span><span>18h</span><span>23h</span>
+  </div>
+</div>
+
+<div id="legend">
+  <h4>Cars / hour</h4>
+  <div class="legend-bar"></div>
+  <div class="legend-labels"><span>10</span><span>2 500</span><span>5 000</span></div>
+</div>
+
+<div id="tip"></div>
+
+<script>
+const WAYPOINTS    = [[43.302, 5.365], [43.32716, 5.38263], [43.351433, 5.397728], [43.374004, 5.410888], [43.394193, 5.423], [43.411508, 5.435112], [43.425685, 5.448272], [43.43671, 5.46337], [43.444821, 5.481], [43.450483, 5.50137], [43.454361, 5.524272], [43.457256, 5.549112], [43.460052, 5.575], [43.463638, 5.600888], [43.468841, 5.625728], [43.47636, 5.64863], [43.486709, 5.669], [43.500178, 5.68663], [43.516809, 5.701728], [43.536394, 5.714888], [43.558489, 5.727]];
+const TRAFFIC_DATA = {"1": [96, 134, 114, 105, 95, 88, 84, 118, 110, 119, 77, 135, 122, 91, 87, 99, 97, 103, 108, 90], "2": [100, 107, 107, 94, 141, 129, 126, 128, 115, 138, 84, 91, 79, 93, 106, 102, 126, 105, 98, 107], "3": [138, 122, 129, 119, 119, 118, 86, 92, 88, 116, 107, 119, 141, 101, 104, 129, 99, 88, 104, 99], "4": [189, 203, 172, 209, 234, 144, 182, 177, 150, 132, 188, 173, 127, 158, 202, 158, 139, 190, 212, 152], "5": [539, 503, 421, 485, 478, 465, 423, 397, 369, 504, 552, 477, 420, 444, 482, 506, 500, 479, 468, 353], "6": [1275, 1096, 1249, 1162, 1168, 1040, 951, 1261, 947, 855, 1197, 880, 1382, 1404, 1417, 1096, 785, 1288, 1101, 1408], "7": [2388, 2629, 2084, 1956, 2289, 2296, 2192, 2397, 2475, 1837, 2145, 1699, 1929, 1601, 1963, 2200, 1772, 2147, 1621, 1657], "8": [2491, 2219, 2017, 2228, 2192, 2683, 2723, 2131, 3390, 2653, 2565, 2714, 2627, 2071, 2507, 2884, 1838, 2111, 1993, 1908], "9": [1530, 2246, 2566, 2070, 2038, 2248, 2105, 2180, 2418, 1894, 2638, 2561, 1750, 1631, 1759, 1522, 1692, 2232, 1605, 1982], "10": [1325, 1304, 920, 1379, 1115, 1237, 1017, 1288, 1103, 834, 1283, 871, 1033, 1325, 1308, 1168, 1201, 1057, 974, 1029], "11": [354, 524, 422, 442, 505, 548, 565, 485, 417, 348, 503, 435, 423, 542, 379, 459, 368, 416, 357, 359], "12": [135, 181, 242, 218, 167, 211, 165, 167, 169, 168, 195, 148, 226, 239, 194, 189, 170, 222, 211, 146], "13": [208, 158, 142, 182, 186, 220, 203, 220, 207, 179, 203, 177, 155, 142, 189, 197, 192, 165, 155, 135], "14": [356, 410, 523, 429, 491, 381, 362, 329, 361, 346, 340, 373, 385, 425, 385, 416, 508, 508, 336, 481], "15": [1082, 903, 1030, 1144, 787, 1042, 921, 992, 875, 1273, 1168, 1162, 1291, 1109, 872, 1082, 1128, 1297, 1102, 861], "16": [2636, 2063, 2229, 1735, 2407, 1868, 1651, 1910, 2134, 1782, 1699, 2114, 1856, 2133, 1809, 2073, 2135, 1570, 1851, 1652], "17": [1968, 3124, 2811, 2529, 2448, 3380, 2438, 2994, 2419, 2294, 2610, 2201, 2880, 2496, 2264, 3115, 2530, 2542, 3031, 2579], "18": [2386, 1766, 1829, 2321, 2203, 2264, 2480, 2252, 1954, 1858, 1651, 2472, 2158, 2071, 1855, 2722, 1694, 2109, 1967, 2001], "19": [1119, 1272, 1160, 1031, 1246, 1085, 969, 1079, 887, 907, 1110, 1039, 1296, 1042, 1143, 1276, 730, 1270, 992, 1228], "20": [341, 382, 512, 526, 425, 397, 461, 443, 316, 374, 500, 466, 340, 354, 397, 472, 324, 370, 486, 342], "21": [187, 155, 188, 172, 177, 165, 161, 206, 205, 133, 221, 180, 215, 214, 185, 142, 142, 169, 183, 156], "22": [110, 130, 98, 119, 102, 120, 101, 118, 134, 102, 125, 121, 130, 131, 126, 99, 89, 106, 123, 84], "23": [128, 125, 125, 117, 124, 124, 95, 105, 91, 133, 134, 81, 127, 125, 90, 109, 140, 84, 125, 90]};
+const CENTER       = [43.454361, 5.524272];
+
+/* ── map ── */
+const map = L.map('map', { zoomControl: true }).setView(CENTER, 12);
+L.tileLayer(
+  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+  { attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19 }
+).addTo(map);
+
+/* ── YlOrRd colour ramp ── */
+const RAMP = [
+  [255,255,229],[255,247,188],[254,227,145],[254,196,79],
+  [254,153,41],[236,112,20],[204,76,2],[153,52,4],[102,37,6]
+];
+function countToColor(v) {
+  const t   = Math.max(0, Math.min(1, (v - 10) / (5000 - 10)));
+  const pos = t * (RAMP.length - 1);
+  const i   = Math.min(Math.floor(pos), RAMP.length - 2);
+  const f   = pos - i;
+  const r   = Math.round(RAMP[i][0] + f*(RAMP[i+1][0]-RAMP[i][0]));
+  const g   = Math.round(RAMP[i][1] + f*(RAMP[i+1][1]-RAMP[i][1]));
+  const b   = Math.round(RAMP[i][2] + f*(RAMP[i+1][2]-RAMP[i][2]));
+  return `rgb(${r},${g},${b})`;
+}
+
+/* ── draw segments ── */
+const tip = document.getElementById('tip');
+const segments = [];
+
+for (let i = 0; i < 20; i++) {
+  const seg = L.polyline([WAYPOINTS[i], WAYPOINTS[i+1]], {
+    color: '#fff', weight: 10, opacity: .92,
+    lineJoin: 'round', lineCap: 'round'
+  }).addTo(map);
+
+  /* thin dark border for road feel */
+  L.polyline([WAYPOINTS[i], WAYPOINTS[i+1]], {
+    color: '#111', weight: 14, opacity: .35,
+    lineJoin: 'round', lineCap: 'round'
+  }).addTo(map);
+
+  seg.on('mouseover', () => {
+    const h = +document.getElementById('slider').value;
+    const c = TRAFFIC_DATA[h][i];
+    tip.style.display = 'block';
+    tip.innerHTML =
+      `<b>Segment ${i+1}</b><br>` +
+      `Hour&nbsp;&nbsp;: <b>${String(h).padStart(2,'0')}:00</b><br>` +
+      `Cars&nbsp;&nbsp;: <b style="color:#f8c94a">${c.toLocaleString()}</b>`;
+    seg.setStyle({ weight: 13 });
+  });
+  seg.on('mouseout', () => {
+    tip.style.display = 'none';
+    seg.setStyle({ weight: 10 });
+  });
+
+  segments.push(seg);
+}
+
+/* ── segment labels (numbers) ── */
+for (let i = 0; i < 20; i++) {
+  const midLat = (WAYPOINTS[i][0] + WAYPOINTS[i+1][0]) / 2;
+  const midLon = (WAYPOINTS[i][1] + WAYPOINTS[i+1][1]) / 2;
+  L.marker([midLat, midLon], {
+    icon: L.divIcon({
+      className: '',
+      html: `<div style="
+        background:rgba(0,0,0,.55);color:#fff;font-size:10px;font-weight:700;
+        border-radius:50%;width:18px;height:18px;line-height:18px;
+        text-align:center;">${i+1}</div>`,
+      iconSize: [18, 18], iconAnchor: [9, 9]
+    }),
+    interactive: false
+  }).addTo(map);
+}
+
+/* ── update colours ── */
+function update(hour) {
+  const counts = TRAFFIC_DATA[hour];
+  segments.forEach((seg, i) => seg.setStyle({ color: countToColor(counts[i]) }));
+  document.getElementById('time-label').textContent =
+    '\u{1F550} ' + String(hour).padStart(2,'0') + ':00';
+}
+
+/* ── slider ── */
+const slider = document.getElementById('slider');
+function syncSlider() {
+  const pct = ((+slider.value - 1) / 22) * 100;
+  slider.style.setProperty('--pct', pct.toFixed(1));
+  update(+slider.value);
+}
+slider.addEventListener('input', syncSlider);
+syncSlider();
+</script>
+</body>
+</html>
